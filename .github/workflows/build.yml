@@ -8,6 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - name: Build (token baked in from repo secret)
@@ -19,4 +21,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest build/libs/customshield-1.0.0.jar --title "Custom Shield (latest)" --notes "Built with upload token."
+          gh release create latest build/libs/customshield-1.0.0.jar --title "Custom Shield (latest)" --target main --notes "Built from commit ${{ github.sha }} of main (with upload token)."
