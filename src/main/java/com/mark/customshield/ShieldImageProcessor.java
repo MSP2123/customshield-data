@@ -157,14 +157,130 @@ public final class ShieldImageProcessor {
         throw new IOException("unreachable");
     }
 
-    /** Decodes a PNG into ARGB pixels; returns null unless it is a valid square shield texture (64..2048, multiple of 64). */
-    public static Object[] decodeShield(byte[] png) {
+    // ------------------------------------------------------------------ animation
+    public static final int MAX_FRAMES = 24, MAX_ANIM_SCALE = 8;
+
+    /** Decoded shield: px holds `frames` stacked square frames of `size` pixels. */
+    public record Decoded(int[] px, int size, int frames, int delayMs) {}
+
+    /** Animated source: frames share one size; delay is per output frame. */
+    public record Anim(java.util.List<BufferedImage> frames, int delayMs) {}
+
+    /** Reads an animated GIF (composited, <= MAX_FRAMES frames, longest side <= 1024). Returns null if not animated. */
+    public static Anim readGif(Path p) throws IOException {
+        java.util.Iterator<javax.imageio.ImageReader> it = ImageIO.getImageReadersByFormatName("gif");
+        if (!it.hasNext()) return null;
+        javax.imageio.ImageReader reader = it.next();
+        try (javax.imageio.stream.ImageInputStream in = ImageIO.createImageInputStream(p.toFile())) {
+            reader.setInput(in, false, false);
+            int n = reader.getNumImages(true);
+            if (n < 2) return null;
+            int W = 0, H = 0;
+            try {
+                org.w3c.dom.Node root = reader.getStreamMetadata().getAsTree("javax_imageio_gif_stream_1.0");
+                for (org.w3c.dom.Node c = root.getFirstChild(); c != null; c = c.getNextSibling())
+                    if (c.getNodeName().equals("LogicalScreenDescriptor")) {
+                        W = Integer.parseInt(c.getAttributes().getNamedItem("logicalScreenWidth").getNodeValue());
+                        H = Integer.parseInt(c.getAttributes().getNamedItem("logicalScreenHeight").getNodeValue());
+                    }
+            } catch (Exception ignored) {}
+            if (W <= 0 || H <= 0) { BufferedImage f0 = reader.read(0); W = f0.getWidth(); H = f0.getHeight(); }
+            double f = Math.min(1.0, 1024.0 / Math.max(W, H));
+            int ow = Math.max(1, (int) Math.round(W * f)), oh = Math.max(1, (int) Math.round(H * f));
+            int k = Math.min(n, MAX_FRAMES);
+            boolean[] pick = new boolean[n];
+            for (int i = 0; i < k; i++) pick[(int) ((long) i * n / k)] = true;
+            BufferedImage canvas = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+            java.util.List<BufferedImage> out = new java.util.ArrayList<>();
+            long totalCs = 0;
+            for (int i = 0; i < n; i++) {
+                BufferedImage fr = reader.read(i);
+                int left = 0, top = 0, disposal = 0, delay = 10;
+                try {
+                    org.w3c.dom.Node root = reader.getImageMetadata(i).getAsTree("javax_imageio_gif_image_1.0");
+                    for (org.w3c.dom.Node c = root.getFirstChild(); c != null; c = c.getNextSibling()) {
+                        if (c.getNodeName().equals("ImageDescriptor")) {
+                            left = Integer.parseInt(c.getAttributes().getNamedItem("imageLeftPosition").getNodeValue());
+                            top = Integer.parseInt(c.getAttributes().getNamedItem("imageTopPosition").getNodeValue());
+                        } else if (c.getNodeName().equals("GraphicControlExtension")) {
+                            String d = c.getAttributes().getNamedItem("disposalMethod").getNodeValue();
+                            disposal = d.equals("restoreToBackgroundColor") ? 2 : d.equals("restoreToPrevious") ? 3 : 0;
+                            delay = Integer.parseInt(c.getAttributes().getNamedItem("delayTime").getNodeValue());
+                        }
+                    }
+                } catch (Exception ignored) {}
+                totalCs += Math.max(delay, 2);
+                BufferedImage prev = null;
+                if (disposal == 3) { prev = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB); prev.getGraphics().drawImage(canvas, 0, 0, null); }
+                java.awt.Graphics2D g = canvas.createGraphics();
+                g.drawImage(fr, left, top, null);
+                g.dispose();
+                if (pick[i]) {
+                    BufferedImage sc = new BufferedImage(ow, oh, BufferedImage.TYPE_INT_ARGB);
+                    java.awt.Graphics2D sg = sc.createGraphics();
+                    sg.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    sg.drawImage(canvas, 0, 0, ow, oh, null);
+                    sg.dispose();
+                    out.add(sc);
+                }
+                if (disposal == 2) {
+                    java.awt.Graphics2D cg = canvas.createGraphics();
+                    cg.setComposite(java.awt.AlphaComposite.Clear);
+                    cg.fillRect(left, top, fr.getWidth(), fr.getHeight());
+                    cg.dispose();
+                } else if (disposal == 3 && prev != null) {
+                    java.awt.Graphics2D cg = canvas.createGraphics();
+                    cg.setComposite(java.awt.AlphaComposite.Src);
+                    cg.drawImage(prev, 0, 0, null);
+                    cg.dispose();
+                }
+            }
+            int delayMs = (int) Math.max(50, Math.min(2000, totalCs * 10L / k));
+            return new Anim(out, delayMs);
+        } finally {
+            reader.dispose();
+        }
+    }
+
+    /** Builds the filmstrip PNG (frames stacked vertically; marker pixel in bottom-right of frame 0). */
+    public static Object[] composeAnimatedForUpload(Anim a, double cx, double cy, double cw, Base base) throws IOException {
+        int[][] opts = {{MAX_ANIM_SCALE, MAX_FRAMES}, {MAX_ANIM_SCALE, 12}, {4, MAX_FRAMES}, {4, 12}, {4, 6}};
+        for (int[] o : opts) {
+            int s = o[0], nf = Math.min(o[1], a.frames().size());
+            int w = 64 * s;
+            int[] strip = new int[w * w * nf];
+            for (int i = 0; i < nf; i++) {
+                BufferedImage fr = a.frames().get((int) ((long) i * a.frames().size() / nf));
+                int[] px = compose(fr, cx, cy, cw, base, s);
+                System.arraycopy(px, 0, strip, i * w * w, w * w);
+            }
+            int delay = (int) Math.min(65535L, (long) a.delayMs() * a.frames().size() / nf);
+            strip[w * w - 1] = 0xFF000000 | nf << 16 | (delay >> 8 & 255) << 8 | (delay & 255);
+            BufferedImage bi = new BufferedImage(w, w * nf, BufferedImage.TYPE_INT_ARGB);
+            bi.setRGB(0, 0, w, w * nf, strip, 0, w);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            ImageIO.write(bi, "png", bos);
+            if (bos.size() <= MAX_UPLOAD_BYTES) return new Object[]{bos.toByteArray(), nf};
+        }
+        throw new IOException("Animation too large (over 2MB even when reduced)");
+    }
+
+    /** Decodes a shield PNG: static (square) or a filmstrip. Returns null if invalid. */
+    public static Decoded decodeShield(byte[] png) {
         try (NativeImage img = NativeImage.read(png)) {
             int w = img.getWidth(), h = img.getHeight();
-            if (w != h || w < 64 || w > 2048 || w % 64 != 0) return null;
+            if (w < 64 || w > 2048 || w % 64 != 0 || h % w != 0) return null;
+            int n = h / w;
+            if (n < 1 || n > MAX_FRAMES || (long) w * h > 8_400_000L && n > 1 || n == 1 && h != w) return null;
             int[] px = new int[w * h];
             for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = img.getColorArgb(x, y) | 0xFF000000;
-            return new Object[]{px, w};
+            int delay = 0;
+            if (n > 1) {
+                int m = px[w * w - 1];
+                if ((m >> 16 & 255) != n) return null;
+                delay = Math.max(40, (m >> 8 & 255) << 8 | (m & 255));
+            }
+            return new Decoded(px, w, n, delay);
         } catch (Exception e) {
             return null;
         }
