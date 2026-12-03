@@ -12,7 +12,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
 
 /** Crops/resamples a user image into the replaceable area of the vanilla shield texture. */
 public final class ShieldImageProcessor {
@@ -28,13 +27,15 @@ public final class ShieldImageProcessor {
     public static int[] loadVanillaBase() {
         int[] px = new int[64 * 64];
         try {
-            Optional<Resource> r = MinecraftClient.getInstance().getResourceManager()
-                    .getResource(Identifier.ofVanilla("textures/entity/shield_base_nopattern.png"));
-            if (r.isPresent()) {
-                try (InputStream in = r.get().getInputStream(); NativeImage img = NativeImage.read(in)) {
-                    for (int y = 0; y < 64 && y < img.getHeight(); y++)
-                        for (int x = 0; x < 64 && x < img.getWidth(); x++)
-                            px[y * 64 + x] = img.getColorArgb(x, y) | 0xFF000000;
+            // Lowest-priority entry = the real vanilla file, even if a resource pack overrides it.
+            java.util.List<Resource> all = MinecraftClient.getInstance().getResourceManager()
+                    .getAllResources(Identifier.ofVanilla("textures/entity/shield_base_nopattern.png"));
+            if (!all.isEmpty()) {
+                try (InputStream in = all.get(0).getInputStream(); NativeImage img = NativeImage.read(in)) {
+                    int w = img.getWidth(), h = img.getHeight(); // sample at any size, nearest
+                    for (int y = 0; y < 64; y++)
+                        for (int x = 0; x < 64; x++)
+                            px[y * 64 + x] = img.getColorArgb(x * w / 64, y * h / 64) | 0xFF000000;
                     return px;
                 }
             }
