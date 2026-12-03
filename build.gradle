@@ -1,0 +1,56 @@
+plugins {
+    id 'fabric-loom' version '1.14-SNAPSHOT'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base { archivesName = project.archives_base_name }
+
+repositories {
+    maven { url = 'https://maven.terraformersmc.com/releases/' }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    modImplementation "com.terraformersmc:modmenu:${project.modmenu_version}"
+}
+
+// ---- Upload token: read at build time from secrets.properties or env, baked into the jar ----
+def readToken() {
+    def env = System.getenv('CUSTOMSHIELD_TOKEN')
+    if (env != null && !env.isBlank()) return env.trim()
+    def f = file('secrets.properties')
+    if (f.exists()) {
+        def p = new Properties()
+        f.withInputStream { p.load(it) }
+        def t = p.getProperty('github.token')
+        if (t != null && !t.isBlank()) return t.trim()
+    }
+    return ''
+}
+
+processResources {
+    def token = readToken()
+    inputs.property 'version', project.version
+    inputs.property 'token', token
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+    // token goes to a separate resource file (never into source control)
+    doLast {
+        def out = new File(destinationDir, 'customshield-secrets.properties')
+        out.text = "github.token=${token}\n"
+    }
+    if (token.isEmpty()) {
+        logger.warn('WARNING: no upload token found (secrets.properties / CUSTOMSHIELD_TOKEN). Uploading will be disabled.')
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 21 }
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}

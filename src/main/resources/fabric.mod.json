@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "customshield",
+  "version": "${version}",
+  "name": "Custom Shield",
+  "description": "Put a custom image on the front of your shield. Other players with the mod see it. Vanilla servers and vanilla players are unaffected.",
+  "authors": ["Mark"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.mark.customshield.CustomShieldClient"],
+    "modmenu": ["com.mark.customshield.ModMenuIntegration"]
+  },
+  "mixins": ["customshield.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": { "modmenu": "*" }
+}

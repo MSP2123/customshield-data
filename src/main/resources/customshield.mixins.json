@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "com.mark.customshield.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ItemRenderStateAccessor",
+    "LayerRenderStateMixin",
+    "SpecialItemModelMixin",
+    "ShieldModelRendererMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
