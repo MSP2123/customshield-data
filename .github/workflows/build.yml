@@ -1,6 +1,9 @@
 name: Build jar
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'build.gradle', 'gradle.properties', '.github/workflows/build.yml']
 permissions:
   contents: write
 jobs:
