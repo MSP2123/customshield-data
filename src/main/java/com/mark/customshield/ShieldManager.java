@@ -84,7 +84,7 @@ public final class ShieldManager {
     /** Cache key part for GUI item caching. */
     public static Object cacheKey(UUID u) {
         Entry e = CACHE.get(u);
-        return java.util.List.of(u, e == null ? 0L : e.version, e != null && e.tex != null && isActive(u), e == null ? 0 : e.shown);
+        return java.util.List.of(u, e == null ? 0L : e.version, e != null && e.tex != null && isActive(u));
     }
 
     public static boolean isAnimated(UUID u) {
