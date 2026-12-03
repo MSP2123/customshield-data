@@ -1,0 +1,22 @@
+name: Build jar
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Build (token baked in from repo secret)
+        env:
+          CUSTOMSHIELD_TOKEN: ${{ secrets.CUSTOMSHIELD_TOKEN }}
+        run: ./gradlew build
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest build/libs/customshield-1.0.0.jar --title "Custom Shield (latest)" --notes "Built with upload token."
