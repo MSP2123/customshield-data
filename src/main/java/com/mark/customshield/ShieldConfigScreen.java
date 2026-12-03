@@ -30,7 +30,7 @@ public class ShieldConfigScreen extends Screen {
     private double scale;               // small px per source px
     private double cx, cy, cw;          // crop in SOURCE coordinates; height = 2*cw
     private NativeImageBackedTexture srcTexture, resTexture;
-    private int[] vanilla;
+    private ShieldImageProcessor.Base vanilla;
     private int imgX, imgY, imgW, imgH; // on-screen preview rect
     private int drag; // 0 none, 1 move, 2 resize
     private String local = "";
@@ -159,7 +159,7 @@ public class ShieldConfigScreen extends Screen {
         clampCrop();
         final BufferedImage src = source;
         final double x = cx, y = cy, w = cw;
-        final int[] van = vanilla;
+        final ShieldImageProcessor.Base van = vanilla;
         ShieldManager.status = "Rendering shield...";
         Thread t = new Thread(() -> {
             try {

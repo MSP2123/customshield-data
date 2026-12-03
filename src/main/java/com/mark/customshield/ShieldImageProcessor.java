@@ -10,6 +10,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Optional;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -23,27 +24,30 @@ public final class ShieldImageProcessor {
 
     private ShieldImageProcessor() {}
 
-    /** Reads the vanilla 64x64 base as ARGB. Call on the client thread (uses the resource manager). */
-    public static int[] loadVanillaBase() {
-        int[] px = new int[64 * 64];
+    /** Base texture pixels (square, any size). */
+    public record Base(int[] px, int size) {}
+
+    /** Reads the CURRENTLY ACTIVE shield base texture (resource packs included) at its native size. Client thread only. */
+    public static Base loadVanillaBase() {
         try {
-            // Lowest-priority entry = the real vanilla file, even if a resource pack overrides it.
-            java.util.List<Resource> all = MinecraftClient.getInstance().getResourceManager()
-                    .getAllResources(Identifier.ofVanilla("textures/entity/shield_base_nopattern.png"));
-            if (!all.isEmpty()) {
-                try (InputStream in = all.get(0).getInputStream(); NativeImage img = NativeImage.read(in)) {
-                    int w = img.getWidth(), h = img.getHeight(); // sample at any size, nearest
-                    for (int y = 0; y < 64; y++)
-                        for (int x = 0; x < 64; x++)
-                            px[y * 64 + x] = img.getColorArgb(x * w / 64, y * h / 64) | 0xFF000000;
-                    return px;
+            Optional<Resource> r = MinecraftClient.getInstance().getResourceManager()
+                    .getResource(Identifier.ofVanilla("textures/entity/shield_base_nopattern.png"));
+            if (r.isPresent()) {
+                try (InputStream in = r.get().getInputStream(); NativeImage img = NativeImage.read(in)) {
+                    int w = img.getWidth(), h = img.getHeight();
+                    if (w == h && w >= 64 && w <= 4096 && w % 64 == 0) {
+                        int[] px = new int[w * h];
+                        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = img.getColorArgb(x, y) | 0xFF000000;
+                        return new Base(px, w);
+                    }
                 }
             }
         } catch (Exception e) {
-            CustomShieldClient.LOGGER.warn("Could not read vanilla shield texture", e);
+            CustomShieldClient.LOGGER.warn("Could not read shield base texture", e);
         }
+        int[] px = new int[64 * 64];
         java.util.Arrays.fill(px, 0xFF8B6B3E);
-        return px;
+        return new Base(px, 64);
     }
 
     public static BufferedImage readSource(Path p) throws IOException {
@@ -60,12 +64,11 @@ public final class ShieldImageProcessor {
     }
 
     /** Builds the full (64*scale)^2 ARGB texture; area replaced by the crop (cx,cy,cw, height=2*cw). */
-    public static int[] compose(BufferedImage src, double cx, double cy, double cw, int[] vanilla, int scale) {
+    public static int[] compose(BufferedImage src, double cx, double cy, double cw, Base base, int scale) {
         int n = 64 * scale;
         int[] out = new int[n * n];
         for (int y = 0; y < n; y++) {
-            int vy = (y / scale) * 64;
-            for (int x = 0; x < n; x++) out[y * n + x] = vanilla[vy + x / scale] | 0xFF000000;
+            for (int x = 0; x < n; x++) out[y * n + x] = base.px()[(int) ((long) y * base.size() / n) * base.size() + (int) ((long) x * base.size() / n)] | 0xFF000000;
         }
         int dw = AREA_W * scale, dh = AREA_H * scale;
         int[] area = resample(src, cx, cy, cw, cw * 2, dw, dh);
@@ -142,7 +145,7 @@ public final class ShieldImageProcessor {
     }
 
     /** Encodes under the upload cap, lowering resolution if needed. Returns {png bytes, scale used as Integer}. */
-    public static Object[] composeForUpload(BufferedImage src, double cx, double cy, double cw, int[] vanilla) throws IOException {
+    public static Object[] composeForUpload(BufferedImage src, double cx, double cy, double cw, Base vanilla) throws IOException {
         for (int s = RESOLUTION_SCALE; s >= 4; s /= 2) {
             int[] px = compose(src, cx, cy, cw, vanilla, s);
             byte[] png = encodePng(px, 64 * s);
