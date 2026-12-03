@@ -45,6 +45,7 @@ public abstract class SpecialItemModelMixin {
         if (n == 0) return;
         ((ShieldOwnerHolder) acc.customshield$getLayers()[n - 1]).customshield$setOwner(owner);
         state.addModelKey(ShieldManager.cacheKey(owner));
+        if (ShieldManager.isAnimated(owner)) state.markAnimated();
         ShieldManager.resolve(owner); // start fetching early for rendered players
     }
 }

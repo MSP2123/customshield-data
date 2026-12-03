@@ -32,6 +32,7 @@ public class CustomShieldClient implements ClientModInitializer {
             if (!started && mc.getSession() != null && mc.getSession().getUuidOrNull() != null) {
                 started = true;
                 ShieldManager.loadLocalFromDisk();
+                
                 try {
                     byte[] png = Files.exists(ShieldConfig.LOCAL_TEXTURE) ? Files.readAllBytes(ShieldConfig.LOCAL_TEXTURE) : null;
                     ShieldManager.retryPending(png);

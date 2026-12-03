@@ -8,16 +8,26 @@ import com.mojang.blaze3d.textures.TextureFormat;
 import net.minecraft.client.texture.AbstractTexture;
 import net.minecraft.client.texture.NativeImage;
 
-/** Standalone, mipmapped shield texture (not in any atlas). Render thread only. */
+/** Standalone, mipmapped shield texture (not in any atlas). Render thread only. Frames can be swapped for animation. */
 public final class ShieldTexture extends AbstractTexture {
-    public ShieldTexture(String label, int[] argb, int size) {
-        int levels = 1;
-        for (int s = size; s > 64 && levels < 5; s /= 2) levels++;
+    private final int size, levels;
+
+    public ShieldTexture(String label, int[] strip, int size) {
+        this.size = size;
+        int lv = 1;
+        for (int s = size; s > 64 && lv < 5; s /= 2) lv++;
+        this.levels = lv;
         GpuDevice dev = RenderSystem.getDevice();
         this.glTexture = dev.createTexture(label, 5, TextureFormat.RGBA8, size, size, 1, levels);
         this.glTextureView = dev.createTextureView(this.glTexture, 0, levels);
         this.sampler = RenderSystem.getSamplerCache().get(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, false);
-        int[] cur = argb;
+        setFrame(strip, 0);
+    }
+
+    /** Uploads frame `frame` of a vertical filmstrip (or the only frame of a static image). */
+    public void setFrame(int[] strip, int frame) {
+        GpuDevice dev = RenderSystem.getDevice();
+        int[] cur = java.util.Arrays.copyOfRange(strip, frame * size * size, (frame + 1) * size * size);
         int cs = size;
         for (int lvl = 0; lvl < levels; lvl++) {
             try (NativeImage img = new NativeImage(cs, cs, false)) {

@@ -44,6 +44,8 @@ public final class ShieldManager {
         volatile boolean inFlight;
         volatile String etag;
         volatile long version;
+        volatile int[] strip; volatile int frames = 1, delay = 100, shown;
+        volatile ShieldTexture texture;
         volatile boolean localOverride; // own texture set locally; don't let a stale CDN copy replace it
     }
 
@@ -82,7 +84,12 @@ public final class ShieldManager {
     /** Cache key part for GUI item caching. */
     public static Object cacheKey(UUID u) {
         Entry e = CACHE.get(u);
-        return java.util.List.of(u, e == null ? 0L : e.version, e != null && e.tex != null && isActive(u));
+        return java.util.List.of(u, e == null ? 0L : e.version, e != null && e.tex != null && isActive(u), e == null ? 0 : e.shown);
+    }
+
+    public static boolean isAnimated(UUID u) {
+        Entry e = CACHE.get(u);
+        return e != null && e.frames > 1 && e.tex != null && isActive(u);
     }
 
     private static boolean isActive(UUID u) {
@@ -98,6 +105,12 @@ public final class ShieldManager {
         long now = System.currentTimeMillis();
         if (!e.inFlight && !e.localOverride && now - e.lastCheck > RECHECK_MS) fetch(u, e);
         else if (!e.inFlight && e.localOverride && now - e.lastCheck > RECHECK_MS) e.lastCheck = now;
+        int[] strip = e.strip;
+        ShieldTexture t = e.texture;
+        if (strip != null && t != null && e.frames > 1) {
+            int f = (int) ((now / e.delay) % e.frames);
+            if (f != e.shown) { t.setFrame(strip, f); e.shown = f; }
+        }
         return e.tex;
     }
 
@@ -114,18 +127,14 @@ public final class ShieldManager {
                     HttpResponse<byte[]> r = HTTP.send(rb.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
                     int code = r.statusCode();
                     if (code == 200 && r.body().length <= MAX_DOWNLOAD) {
-                        Object[] dec = ShieldImageProcessor.decodeShield(r.body());
+                        ShieldImageProcessor.Decoded dec = ShieldImageProcessor.decodeShield(r.body());
                         String etag = r.headers().firstValue("ETag").orElse(null);
-                        if (dec != null) {
-                            install(u, e, (int[]) dec[0], (Integer) dec[1], etag);
-                        } else {
-                            install(u, e, null, 0, etag);
-                        }
+                        install(u, e, dec, etag);
                         e.lastCheck = System.currentTimeMillis();
                     } else if (code == 304) {
                         e.lastCheck = System.currentTimeMillis();
                     } else if (code == 404) {
-                        install(u, e, null, 0, null);
+                        install(u, e, null, null);
                         e.lastCheck = System.currentTimeMillis();
                     }
                 } finally {
@@ -140,16 +149,19 @@ public final class ShieldManager {
     }
 
     /** Registers (or clears, when pixels == null) the texture on the render thread. */
-    private static void install(UUID u, Entry e, int[] px, int size, String etag) {
+    private static void install(UUID u, Entry e, ShieldImageProcessor.Decoded d, String etag) {
         MinecraftClient mc = MinecraftClient.getInstance();
         mc.execute(() -> {
             Identifier id = idFor(u);
             if (e.tex != null) mc.getTextureManager().destroyTexture(id);
-            if (px != null) {
-                mc.getTextureManager().registerTexture(id, new ShieldTexture("customshield/" + u, px, size));
+            if (d != null) {
+                ShieldTexture t = new ShieldTexture("customshield/" + u, d.px(), d.size());
+                mc.getTextureManager().registerTexture(id, t);
+                e.texture = t; e.strip = d.frames() > 1 ? d.px() : null;
+                e.frames = d.frames(); e.delay = Math.max(40, d.delayMs()); e.shown = 0;
                 e.tex = id;
             } else {
-                e.tex = null;
+                e.tex = null; e.texture = null; e.strip = null; e.frames = 1;
             }
             e.etag = etag;
             e.version++;
@@ -157,13 +169,13 @@ public final class ShieldManager {
     }
 
     /** Sets my own texture immediately (no waiting for GitHub). */
-    public static void setLocal(int[] px, int size) {
+    public static void setLocal(ShieldImageProcessor.Decoded d) {
         UUID self = selfUuid();
         if (self == null) return;
         Entry e = CACHE.computeIfAbsent(self, k -> new Entry());
         e.localOverride = true;
         e.lastCheck = System.currentTimeMillis();
-        install(self, e, px, size, null);
+        install(self, e, d, null);
     }
 
     public static void clearLocal() {
@@ -172,15 +184,15 @@ public final class ShieldManager {
         Entry e = CACHE.computeIfAbsent(self, k -> new Entry());
         e.localOverride = true;
         e.lastCheck = System.currentTimeMillis();
-        install(self, e, null, 0, null);
+        install(self, e, null, null);
     }
 
     /** Loads my saved texture from disk at startup. */
     public static void loadLocalFromDisk() {
         try {
             if (!Files.exists(ShieldConfig.LOCAL_TEXTURE) || selfUuid() == null) return;
-            Object[] dec = ShieldImageProcessor.decodeShield(Files.readAllBytes(ShieldConfig.LOCAL_TEXTURE));
-            if (dec != null) setLocal((int[]) dec[0], (Integer) dec[1]);
+            ShieldImageProcessor.Decoded dec = ShieldImageProcessor.decodeShield(Files.readAllBytes(ShieldConfig.LOCAL_TEXTURE));
+            if (dec != null) setLocal(dec);
         } catch (Exception ex) {
             CustomShieldClient.LOGGER.warn("Could not load local shield", ex);
         }

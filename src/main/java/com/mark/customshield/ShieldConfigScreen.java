@@ -25,12 +25,13 @@ public class ShieldConfigScreen extends Screen {
     private static final int FRONT_W = 12 * PS, FRONT_H = 22 * PS;
 
     private final Screen parent;
+    private ShieldImageProcessor.Anim anim; // non-null for animated GIFs
     private BufferedImage source;       // full-res
     private BufferedImage small;        // downscaled for preview/live result
     private double scale;               // small px per source px
     private double cx, cy, cw;          // crop in SOURCE coordinates; height = 2*cw
     private NativeImageBackedTexture srcTexture, resTexture;
-    private int[] vanilla;
+    private ShieldImageProcessor.Base vanilla;
     private int imgX, imgY, imgW, imgH; // on-screen preview rect
     private int drag; // 0 none, 1 move, 2 resize
     private String local = "";
@@ -79,9 +80,11 @@ public class ShieldConfigScreen extends Screen {
         ShieldManager.status = "Loading " + p.getFileName() + "...";
         Thread t = new Thread(() -> {
             try {
-                BufferedImage img = ShieldImageProcessor.readSource(p);
-                MinecraftClient.getInstance().execute(() -> setSource(img));
-                ShieldManager.status = "Position the crop box, then press Apply & Upload.";
+                ShieldImageProcessor.Anim a = p.getFileName().toString().toLowerCase().endsWith(".gif") ? ShieldImageProcessor.readGif(p) : null;
+                BufferedImage img = a != null ? a.frames().get(0) : ShieldImageProcessor.readSource(p);
+                MinecraftClient.getInstance().execute(() -> { anim = a; setSource(img); });
+                ShieldManager.status = a != null ? "Animated GIF: " + a.frames().size() + " frames. Position the crop box, then Apply & Upload."
+                        : "Position the crop box, then press Apply & Upload.";
             } catch (Exception e) {
                 ShieldManager.status = "Could not load image: " + e.getMessage();
             }
@@ -158,18 +161,19 @@ public class ShieldConfigScreen extends Screen {
         if (source == null) return;
         clampCrop();
         final BufferedImage src = source;
+        final ShieldImageProcessor.Anim a = anim;
         final double x = cx, y = cy, w = cw;
-        final int[] van = vanilla;
+        final ShieldImageProcessor.Base van = vanilla;
         ShieldManager.status = "Rendering shield...";
         Thread t = new Thread(() -> {
             try {
-                Object[] res = ShieldImageProcessor.composeForUpload(src, x, y, w, van);
+                Object[] res = a != null ? ShieldImageProcessor.composeAnimatedForUpload(a, x, y, w, van)
+                        : ShieldImageProcessor.composeForUpload(src, x, y, w, van);
                 byte[] png = (byte[]) res[0];
-                int s = (Integer) res[1];
                 Files.createDirectories(ShieldConfig.DIR);
                 Files.write(ShieldConfig.LOCAL_TEXTURE, png);
-                int[] px = ShieldImageProcessor.compose(src, x, y, w, van, s);
-                MinecraftClient.getInstance().execute(() -> ShieldManager.setLocal(px, 64 * s));
+                ShieldImageProcessor.Decoded dec = ShieldImageProcessor.decodeShield(png);
+                MinecraftClient.getInstance().execute(() -> ShieldManager.setLocal(dec));
                 ShieldConfig cfg = ShieldConfig.get();
                 cfg.enabled = true; cfg.pendingDelete = false; cfg.pendingUpload = true;
                 ShieldConfig.save();
